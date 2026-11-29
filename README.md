@@ -1,111 +1,82 @@
-# 📶 CF-Workers-DoH
-![img](./img.png)
+# CF‑Workers‑DoH 增强版
+> 本项目基于开源项目 [cmliu/CF‑Workers‑DoH](https://github.com/cmliu/CF‑Workers‑DoH) 二次开发，在原版基础上新增多项实用能力，一个 Cloudflare Worker 即可部署私有 DoH(DNS‑over‑HTTPS) 解析服务。
 
-CF-Workers-DoH 是一个基于 Cloudflare Workers 构建的 DNS over HTTPS (DoH) 解析服务。它允许你通过 HTTPS 协议进行 DNS 查询，提高查询的安全性和隐私保护。
+### 🆕 二次开发新增核心功能
+1. **📊 数据统计大屏功能**
+    - 基于 Cloudflare D1 数据库实现请求统计，统计DoH请求量、独立访客、地域分布（国家/省份/城市）
+    - ECharts可视化面板：请求时序趋势、城市请求TOP排行、每日独立访客UV、请求类型占比、地区分布饼图/柱状图
+    - 隐私优先：**不存储原始客户端IP、不存储查询的域名**；访客IP使用加盐SHA‑256做哈希处理，每日哈希值不同，无法跨天追踪用户；可自定义数据自动保留天数，过期自动清理旧数据
+    - 访问地址：`/stats?token=你的STATS_TOKEN`；内置诊断接口 `/stats/diag?token=xxx&probe=1`，一键探测上游DoH连通性、调试环境变量配置
 
-> [!CAUTION]
-> **doh.cmliussss.hidns.co 已被GFW阻断，需自行部署使用。**
+2. **📝 Hosts 自定义解析功能**
+    - 兼容系统hosts语法，支持**精确域名**、**泛域名匹配 `*.xxx.com`**，同时支持IPv4、IPv6记录
+    - 可自定义解析结果TTL，命中hosts规则直接本地返回解析结果，**不再转发上游DNS服务器**
+    - 诊断接口可查看已加载的hosts规则行数，方便排查规则不生效问题
+    ```hosts
+    # HOSTS环境变量示例内容
+    127.0.0.1  test.local
+    2606:4700::1  ipv6.test.com
+    192.168.1.10  *.home.internal
+    ```
 
-> [!WARNING]
-> 如需搭建非公益服务，请务必添加`TOKEN`与`URL`变量，`URL`变量推荐为 **nginx** 即可！
+3. **🌐 EDNS‑Client‑Subnet（ECS）向上游DNS传递客户端网段功能**
+    - 自动读取 `CF‑Connecting‑IP` 获取真实客户端IP，提取截断后的网段（默认IPv4 `/24`、IPv6 `/56`），**不会传递完整用户IP，保护隐私**
+    - 自动注入到DNS报文EDNS选项，二进制POST、GET(base64url)、JSON‑DoH全部请求模式均支持
+    - 可开关；支持自定义IPv4/IPv6前缀长度；如果原始请求自带ECS且声明source‑prefix=0，会尊重客户端隐私选择不覆盖
+    - 帮助上游DNS返回用户就近的解析结果，优化CDN访问效果
 
-## 🚀 部署方式
+## 🚀 部署教程
+### 前置条件
+1. Cloudflare账号，开启 Workers 服务
+2. **可选（统计大屏必需）**：创建一个 D1 数据库，绑定到Worker，**数据库绑定变量名必须为 `DB`**
 
-- **Workers** 部署：复制 [_worker.js](https://github.com/cmliu/CF-Workers-DoH/blob/main/_worker.js) 代码，`保存并部署`即可
-- **Pages** 部署：`Fork` 后 `连接GitHub` 一键部署即可
+### 部署步骤
+1. 新建 Worker，将本项目 `_worker.js` 完整复制粘贴到Worker编辑器中，保存部署。
+2. 新增的 环境变量（按需配置）
 
-## 📖 使用方法
+| 环境变量 | 说明 | 默认值 |
+|---|---|---|
+| `HOSTS` | 自定义hosts规则文本，格式同系统hosts，支持`*.test.com` | 空 |
+| `HOSTS_TTL` | hosts自定义解析结果TTL(秒) | `60` |
+| `ECS` | ECS客户端子网开关；`0/false/off`关闭，其余开启 | 开启 |
+| `ECS_V4` | IPv4 ECS网段前缀长度 | `24` |
+| `ECS_V6` | IPv6 ECS网段前缀长度 | `56` |
+| `STATS_TOKEN` | 数据大屏访问口令，设置后开启stats看板 | 空 （不填写则无法开启）|
+| `STATS_PATH` | 大屏访问路径 | `stats` |
+| `STATS_TITLE` | 大屏页面标题 | DoH 数据看板 |
+| `STATS_KEEP_DAYS` | D1统计数据保留天数 | `90` |
 
-假设你已部署成功，你的服务域名为：`doh.cmliussss.hidns.co`
+> ⚠️ 开启数据统计大屏必须：
+> 1. 在Cloudflare控制台创建D1数据库；
+> 2. Worker设置 → D1数据库绑定，变量名称**必须填写 `DB`**，选择刚刚创建的D1实例。脚本会自动建表
 
-### 1️⃣ DNS解析服务 (DoH)
+3. 保存并部署，绑定自定义域名（DoH客户端必须使用HTTPS域名）
 
-将以下地址添加到支持DoH的设备或软件中：
+## 📖 使用说明
+### 1. 数据统计看板
+访问：`https://doh.example.com/stats?token=你的STATS_TOKEN`
+- 查看请求统计、地域分布、UV访客、时序图表
+- 时间范围可选 24 小时、7 天、30 天，每 30 秒自动刷新。
+- 诊断调试接口：`https://doh.example.com/stats/diag?token=你的STATS_TOKEN&probe=1`
 
-```url
-https://doh.cmliussss.hidns.co/dns-query
+
+### 5. 自定义HOSTS配置示例（环境变量HOSTS填写内容）
+```hosts
+# 格式：IP 域名1 域名2，支持泛域名 *.xxx.com
+127.0.0.1 localhost *.local.test
+2606:4700::1 example.com
+192.168.1.1 router.internal
+```
+## 📜 License
+本项目基于原项目 MIT 协议开源。
+> Original Project: [https://github.com/cmliu/CF](https://github.com/cmliu/CF)‑Workers‑DoH
+
+---
+
+### 目录文件结构
+```
+├── _worker.js      # Worker完整脚本（全部逻辑）
+└── README.md       # 本说明文档
 ```
 
-- 还可使用 Cloudflare 回源端口 `2053`、`2083`、`2087`、`2096`、`8443`，例如
-```url
-https://doh.cmliussss.hidns.co:2053/dns-query
-```
-
-- 如您设置了`TOKEN`变量为 **CMLiussss**，则
-```url
-https://doh.cmliussss.hidns.co/CMLiussss
-```
-### 2️⃣ 附加功能 IP信息查询
-
-#### 🔍 查询当前IP信息
-```url
-https://doh.cmliussss.hidns.co/ip-info
-```
-
-- 如您设置了`TOKEN`变量为 **CMLiussss**，则
-```url
-https://doh.cmliussss.hidns.co/ip-info?token=CMLiussss
-```
-
-#### 🔍 查询指定IP信息
-```url
-https://doh.cmliussss.hidns.co/ip-info?ip=8.8.8.8
-```
-
-- 如您设置了`TOKEN`变量为 **CMLiussss**，则
-
-```url
-https://doh.cmliussss.hidns.co/ip-info?ip=8.8.8.8&token=CMLiussss
-```
-
-#### 📝 **返回信息示例**
-```json
-{
-  "status": "success",
-  "country": "美国",
-  "countryCode": "US",
-  "region": "VA",
-  "regionName": "弗吉尼亚州",
-  "city": "Ashburn",
-  "zip": "20149",
-  "lat": 39.03,
-  "lon": -77.5,
-  "timezone": "America/New_York",
-  "isp": "Google LLC",
-  "org": "Google Public DNS",
-  "as": "AS15169 Google LLC",
-  "query": "8.8.8.8"
-}
-```
-
-> [!NOTE]
-> 请将示例中的 `doh.cmliussss.hidns.co` 替换为你实际部署的域名
-
-## 🔧 变量说明
-
-| 变量名 | 示例 | 必填 | 备注 | 
-|--|--|--|--|
-| DOH | `dns.google` |❌| 设置上游DoH服务（默认：`cloudflare-dns.com`） |
-| TOKEN | `dns-query` |❌| 设置请求DoH服务路径（默认：`/dns-query`） |
-| URL | `https://www.baidu.com/` |❌| 主页伪装（设为`nginx`则伪装为nginx默认页面） |
-| URL302 | `https://t.me/CMLiussss` |❌| 主页302跳转（与`URL`变量同时存在时优先执行`URL302`）|
-
-> [!TIP]
-> 1. 使用 `dns.google` 或 `cloudflare-dns.com` 作为DoH上游时，**解析速度最佳**！
-> 2. 使用 `security.cloudflare-dns.com` 作为DoH上游时，可**阻止恶意软件**的DNS解析服务；
-> 3. 使用 `family.cloudflare-dns.com` 作为DoH上游时，可**阻止恶意软件**和**成人内容**的DNS解析服务；
-> 4. 已知 `doh.pub` **自带污染**，不适合作为DoH上游；
-> 5. 目前 `sm2.doh.pub`、`dns.alidns.com` 和 `doh.360.cn` 在**非中国大陆环境**请求DoH时，会下发干净DNS解析服务，也就是**可以作为CF-DoH的上游**，但是**解析速度不佳**。
-
-## ⭐ Star 星星走起
-[![Stargazers over time](https://starchart.cc/cmliu/CF-Workers-DoH.svg?variant=adaptive)](https://starchart.cc/cmliu/CF-Workers-DoH)
-
-## 💡 技术特性
-- 基于 Cloudflare Workers 无服务器架构
-- 使用原生 JavaScript 实现
-
-## 📝 许可证
-本项目开源使用，欢迎自由部署和修改！
-
-## 🙏 鸣谢
-[tina-hello](https://github.com/tina-hello/doh-cf-workers)、[ip-api](https://ip-api.com/)、Cloudflare、GPT
+本文档由Ai生成
